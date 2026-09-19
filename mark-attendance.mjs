@@ -133,7 +133,7 @@ async function pickSubject(config, timetableRows, rl) {
     const c = candidates[0];
     const tierDesc = tier === "live" ? "is happening right now" : "ended a while ago but is the most recent class today";
     console.log(`Auto-detected: ${c.subjectCode} (${c.slot.label}, "${c.rawCell}") ${tierDesc}.`);
-    return { subjectCode: c.subjectCode, detection: `auto-${tier}`, scheduleSlot: { label: c.slot.label, rawCell: c.rawCell, tier } };
+    return { subjectCode: c.subjectCode, detection: `auto-${tier}`, scheduleSlot: { label: c.slot.label, rawCell: c.rawCell, tier, column: c.slot.column } };
   }
 
   console.log("\nCouldn't auto-detect a single current class. Today's scheduled classes:");
@@ -249,7 +249,7 @@ async function main() {
     // far" from "a past column with a genuine permanent absentee," and will
     // silently pick the wrong one. --session still wins if given explicitly.
     const sessionDetection = SESSION_OVERRIDE != null ? "override" : "schedule-occurrence-count";
-    const sessionNumber = SESSION_OVERRIDE ?? countSessionOccurrences(timetableRows, subjectCode, config, new Date());
+    const sessionNumber = SESSION_OVERRIDE ?? countSessionOccurrences(timetableRows, subjectCode, config, new Date(), scheduleSlot?.column ?? null);
     console.log(`Session number: ${sessionNumber}${SESSION_OVERRIDE != null ? " (--session override)" : ` (${subjectCode} has met ${sessionNumber} time(s) up to today, per the schedule)`}`);
 
     console.log(`\nLoading roster tab(s) for ${subjectCode}...`);
