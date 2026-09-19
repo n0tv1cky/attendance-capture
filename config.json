@@ -46,8 +46,7 @@
       { "column": 4, "label": "Session-I", "start": "10:45", "end": "11:45" },
       { "column": 5, "label": "Session-II", "start": "12:00", "end": "13:00" },
       { "column": 6, "label": "Session-III", "start": "14:45", "end": "15:45" },
-      { "column": 7, "label": "Session-IV", "start": "16:00", "end": "17:00" },
-      { "column": 8, "label": "Session-V", "start": "17:00", "end": "18:00" }
+      { "column": 7, "label": "Session-IV", "start": "16:00", "end": "17:00" }
     ]
   },
   "liveBufferMinutes": 15,
