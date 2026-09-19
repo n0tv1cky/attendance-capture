@@ -191,6 +191,7 @@ against the roster, and prints the full plan — **without writing anything**.
 ```bash
 --subject ME              # override auto-detected subject (abbreviation or "DSM 107")
 --session 5               # override auto-picked session column
+--time-slot 8             # one-off class in timetable column 8 (0-based), for slots not in config.json's timeSlots (e.g. an extra column added to the schedule). Subject comes from today's cell there (or --subject); the session number counts through that column. No config/launchd change needed
 --participants-file p.txt # read the participant list from a file, skipping Zoom entirely (no join/leave)
 --no-leave                # don't auto-leave even if this run is the one that joined
 --apply                   # actually write (default is dry-run)
