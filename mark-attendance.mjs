@@ -37,7 +37,7 @@ import path from "node:path";
 import readline from "node:readline/promises";
 
 import { getGoogleAuthClient } from "./lib/googleAuth.mjs";
-import { fetchScheduleWorkbook, parseTimetable, parseLegend, findCandidateSessions, countSessionOccurrences } from "./lib/schedule.mjs";
+import { fetchScheduleWorkbook, parseTimetable, parseLegend, findCandidateSessions, findSlotByColumn, countSessionOccurrences } from "./lib/schedule.mjs";
 import { listSubjectTabs, loadTab, pickActiveTab, writePresent, ensureSessionHeaderDate } from "./lib/attendanceSheet.mjs";
 import { loadParticipants } from "./lib/participants.mjs";
 import { matchParticipant } from "./lib/match.mjs";
@@ -64,6 +64,11 @@ const flagValue = (name) => {
 };
 const SUBJECT_OVERRIDE = flagValue("--subject");
 const SESSION_OVERRIDE = flagValue("--session") ? parseInt(flagValue("--session"), 10) : null;
+// --time-slot <N>: 0-based timetable column of a one-off class not in
+// config.timeSlots (e.g. 8 for an extra column added after the last known
+// one). Subject comes from today's cell in that column unless --subject is
+// also given; the session number counts through that column.
+const TIME_SLOT = flagValue("--time-slot") != null ? parseInt(flagValue("--time-slot"), 10) : null;
 const PARTICIPANTS_FILE = flagValue("--participants-file");
 const CONFIG_PATH = flagValue("--config") ?? new URL("./config.json", import.meta.url).pathname;
 
@@ -114,11 +119,19 @@ async function loadTimetable(config, drive) {
 // the two "skipped-*" outcomes (--unattended only -- see below); skipInfo
 // carries what a human/notification needs to explain why.
 async function pickSubject(config, timetableRows, rl) {
-  if (SUBJECT_OVERRIDE) {
+  if (SUBJECT_OVERRIDE && TIME_SLOT == null) {
     const resolved = resolveSubjectArg(SUBJECT_OVERRIDE, config.subjectCodeMap);
     if (!resolved) throw new Error(`--subject "${SUBJECT_OVERRIDE}" isn't a known abbreviation or "DSM <N>" code.`);
     console.log(`Using --subject override: ${resolved}`);
     return { subjectCode: resolved, detection: "override", scheduleSlot: null };
+  }
+
+  if (TIME_SLOT != null) {
+    const slot = findSlotByColumn(timetableRows, config, TIME_SLOT);
+    const subjectCode = SUBJECT_OVERRIDE ? resolveSubjectArg(SUBJECT_OVERRIDE, config.subjectCodeMap) : slot.subjectCode;
+    if (!subjectCode) throw new Error(`--subject "${SUBJECT_OVERRIDE}" isn't a known abbreviation or "DSM <N>" code.`);
+    console.log(`Using --time-slot ${TIME_SLOT}: ${subjectCode} ("${slot.rawCell}")`);
+    return { subjectCode, detection: "override-time-slot", scheduleSlot: { label: `column ${TIME_SLOT}`, rawCell: slot.rawCell, tier: "override", column: TIME_SLOT } };
   }
 
   const { todayRow, candidates, allToday, tier } = findCandidateSessions(timetableRows, config, new Date());
@@ -193,7 +206,7 @@ async function main() {
     // ambiguous window) should never even open Zoom. Skip the schedule
     // fetch entirely only when nothing in this run would use it (both
     // subject and session pinned explicitly).
-    const timetableRows = SUBJECT_OVERRIDE && SESSION_OVERRIDE != null ? null : await loadTimetable(config, drive);
+    const timetableRows = SUBJECT_OVERRIDE && SESSION_OVERRIDE != null && TIME_SLOT == null ? null : await loadTimetable(config, drive);
 
     const { subjectCode, detection: subjectDetection, scheduleSlot, skipInfo } = await pickSubject(config, timetableRows, rl);
 

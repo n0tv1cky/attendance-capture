@@ -29,6 +29,7 @@ npm install
 node mark-attendance.mjs           # dry run (default) -- prints the plan, writes nothing
 node mark-attendance.mjs --apply   # actually write to the attendance sheet
 node mark-attendance.mjs --subject ME --session 5   # override auto-detection
+node mark-attendance.mjs --time-slot 8              # one-off class in timetable column 8 (not in config.timeSlots)
 node mark-attendance.mjs --participants-file p.txt  # skip Zoom entirely, read names from a file
 ```
 
