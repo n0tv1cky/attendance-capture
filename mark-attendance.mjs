@@ -183,6 +183,28 @@ async function pickSubject(config, timetableRows, rl) {
 
 async function main() {
   const config = loadConfig();
+
+  // Scheduled runs only: a manual run is always deliberate, so it's never
+  // blocked. Local date, inclusive -- config.pauseUntil "2026-10-02" skips
+  // through the end of Oct 2 and resumes on its own the day after. No email
+  // (the whole point is a quiet inbox); the skip is still logged.
+  if (UNATTENDED && config.pauseUntil) {
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    if (today <= config.pauseUntil) {
+      console.log(`Paused until ${config.pauseUntil} (inclusive) -- skipping (unattended).`);
+      logRun(config.logging.runsLogFile, {
+        runId: makeRunId(),
+        term: config.term,
+        apply: APPLY,
+        subjectCode: null,
+        subjectDetection: "skipped-paused",
+        skipInfo: { reason: `Paused until ${config.pauseUntil}.` },
+        durationMs: 0,
+      });
+      return;
+    }
+  }
   const authClient = await getGoogleAuthClient(config.googleOAuth.clientSecretFile, config.googleOAuth.tokenFile);
   const sheets = google.sheets({ version: "v4", auth: authClient });
   const drive = google.drive({ version: "v3", auth: authClient });
