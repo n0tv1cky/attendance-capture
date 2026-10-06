@@ -35,7 +35,7 @@
     "DS": "DSM 103"
   },
 
-  "nonClassMarkers": ["holiday", "mid term", "end term", "iim indore", "iit indore"],
+  "nonClassMarkers": ["holiday", "mid term", "end term", "iim indore", "iit indore", "quiz"],
 
   "timeSlots": {
     "weekday": [
