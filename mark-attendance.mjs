@@ -39,7 +39,7 @@ import readline from "node:readline/promises";
 import { getGoogleAuthClient } from "./lib/googleAuth.mjs";
 import { fetchScheduleWorkbook, parseTimetable, parseLegend, findCandidateSessions, findSlotByColumn, countSessionOccurrences } from "./lib/schedule.mjs";
 import { listSubjectTabs, loadTab, pickActiveTab, writePresent, ensureSessionHeaderDate } from "./lib/attendanceSheet.mjs";
-import { loadParticipants } from "./lib/participants.mjs";
+import { loadParticipants, parseParticipantList, readParticipantsViaAccessibility } from "./lib/participants.mjs";
 import { matchParticipant } from "./lib/match.mjs";
 import { isInMeeting, joinMeeting, leaveMeeting, ensureParticipantsPanelOpen, ensureMutedAndVideoOff } from "./lib/zoomMeeting.mjs";
 import { makeRunId, logRun, logParticipants } from "./lib/analytics.mjs";
@@ -71,6 +71,10 @@ const SESSION_OVERRIDE = flagValue("--session") ? parseInt(flagValue("--session"
 const TIME_SLOT = flagValue("--time-slot") != null ? parseInt(flagValue("--time-slot"), 10) : null;
 const PARTICIPANTS_FILE = flagValue("--participants-file");
 const CONFIG_PATH = flagValue("--config") ?? new URL("./config.json", import.meta.url).pathname;
+
+// Set as soon as a live participant snapshot is written to disk (see main()),
+// so the failure email can point at it if anything downstream goes wrong.
+let SNAPSHOT_PATH = null;
 
 function expandHome(p) {
   return p.startsWith("~") ? path.join(os.homedir(), p.slice(1)) : p;
@@ -276,6 +280,25 @@ async function main() {
       ensureParticipantsPanelOpen();
     }
 
+    // Read and persist the live participant list the moment we can, BEFORE
+    // session numbering, roster loading or matching -- any of those can
+    // fail (a wrong session number crashed the 2026-10-05 SM10 run after
+    // it had already joined), and the list is gone for good once we leave
+    // the meeting. The snapshot is plain one-name-per-line text, so it can
+    // be replayed later with --participants-file.
+    let prefetchedLines = null;
+    if (!PARTICIPANTS_FILE) {
+      console.log("\nReading participant list from Zoom (accessibility read)...");
+      prefetchedLines = readParticipantsViaAccessibility();
+      const snapshotDir = path.join(path.dirname(config.logging.runsLogFile), "snapshots");
+      fs.mkdirSync(snapshotDir, { recursive: true });
+      const base = path.join(snapshotDir, runId.replace(/[:]/g, "-"));
+      fs.writeFileSync(`${base}.txt`, prefetchedLines.join("\n") + "\n");
+      fs.writeFileSync(`${base}.json`, JSON.stringify({ runId, at: new Date().toISOString(), subjectCode, scheduleSlot, count: prefetchedLines.length }, null, 2));
+      SNAPSHOT_PATH = `${base}.txt`;
+      console.log(`  ${prefetchedLines.length} participant(s) found; snapshot saved to ${SNAPSHOT_PATH}`);
+    }
+
     // The session number is derived from the schedule (how many times this
     // subject has met, chronologically, up to today), not from the
     // attendance sheet's own fill state -- see countSessionOccurrences in
@@ -307,8 +330,14 @@ async function main() {
     console.log(`  active tab: "${tab.tabTitle}" -> Session ${targetCol.sessionNumber} (${tab.students.length} students)`);
 
     const participantSource = PARTICIPANTS_FILE ? "file" : "zoom-accessibility";
-    console.log(`\nReading participant list${PARTICIPANTS_FILE ? ` from ${PARTICIPANTS_FILE}` : " from Zoom (accessibility read)"}...`);
-    const participants = loadParticipants({ participantsFile: PARTICIPANTS_FILE });
+    let participants;
+    if (prefetchedLines) {
+      participants = parseParticipantList(prefetchedLines.join("\n"));
+      if (participants.length === 0) throw new Error("No participant names found via accessibility read.");
+    } else {
+      console.log(`\nReading participant list from ${PARTICIPANTS_FILE}...`);
+      participants = loadParticipants({ participantsFile: PARTICIPANTS_FILE });
+    }
     console.log(`  ${participants.length} participant(s) found.`);
 
     // One record per participant seen, whatever the outcome -- this is what
@@ -488,7 +517,8 @@ main().catch(async (err) => {
   if (UNATTENDED) {
     try {
       const config = loadConfig();
-      await sendNotification(config, buildFailedEmail({ message: err.message }));
+      const note = SNAPSHOT_PATH ? `\n\nParticipants were captured before the failure: ${SNAPSHOT_PATH}\nReplay with: node mark-attendance.mjs --apply --participants-file "${SNAPSHOT_PATH}" --subject <code> --session <n>` : "";
+      await sendNotification(config, buildFailedEmail({ message: err.message + note }));
     } catch {
       // loadConfig()/sendNotification() failing here shouldn't mask the
       // original error or change the exit code below.
