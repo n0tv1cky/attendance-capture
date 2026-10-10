@@ -14,12 +14,10 @@
 # This is a LaunchAgent (runs in your logged-in GUI session), not a
 # LaunchDaemon -- it has to be, since ensureParticipantsPanelOpen()/
 # joinMeeting()/leaveMeeting() drive Zoom's actual UI via System Events +
-# cliclick, which needs a real, unlocked GUI session to do anything. If the
-# screen is locked or the Mac is asleep when this fires, the run will fail
-# (accessibility calls against a locked session don't work) -- there is no
-# lid-closed wake workaround wired up for this tool, unlike zoom-recordings,
-# because unlike that headless Chrome-based sync, this task fundamentally
-# needs the Zoom app and its window visible on an active display.
+# cliclick, which needs a logged-in GUI session with the display on (a
+# locked screen was verified fine on 2026-08-29; a display-off DarkWake is
+# not -- see the caffeinate note below). With the lid closed and no external
+# display it still can't work, since there's no active display to wake.
 #
 # --apply --unattended: writes for real (no dry-run review step in the
 # unattended path -- see mark-attendance.mjs's --unattended flag for exactly
@@ -31,8 +29,16 @@ set -euo pipefail
 RUN_LOG=~/.attendance-sync/last-scheduled-run.log
 echo "===== $(date "+%Y-%m-%d %H:%M:%S %Z") — scheduled run start (slot: ${1:-unlabeled}) =====" >> "$RUN_LOG"
 
+# caffeinate: found live (2026-10-10, via `pmset -g log`) that the failed
+# "timed out waiting to join" runs started during a DarkWake (a brief
+# maintenance wake with the display off) on battery, where `sleep` is 1 min.
+# Zoom really joined (its NoDisplaySleepAssertion appears ~15s in), but with
+# the display off System Events listed zero Zoom windows, and the Mac went
+# back to sleep ~45s later, mid-run. -u declares user activity (turns the
+# display on); -d/-i/-m keep display, system and disk awake until node exits
+# (-s additionally holds system sleep off while on AC power).
 set +e
-node /Users/n0tv1cky/Documents/Personal/masters/projects/attendance/mark-attendance.mjs --apply --unattended >> "$RUN_LOG" 2>&1
+caffeinate -dimsu node /Users/n0tv1cky/Documents/Personal/masters/projects/attendance/mark-attendance.mjs --apply --unattended >> "$RUN_LOG" 2>&1
 run_exit=$?
 set -e
 
