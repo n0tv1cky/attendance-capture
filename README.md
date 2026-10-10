@@ -272,8 +272,13 @@ right now," logs it, emails a one-line "skipped" report, and touches nothing
    forever. Instead, whenever `pickSubject` can't resolve to exactly one
    class -- either genuinely ambiguous (two slots equally live/recent at
    once) or nothing live right now -- it logs the reason and returns without
-   ever touching Zoom or the sheet. See `pickSubject`'s `UNATTENDED` branch
-   in `mark-attendance.mjs` for the exact conditions.
+   ever touching Zoom or the sheet. It also never uses the "recent" fallback
+   (a class that ended within the last few hours): the participant list
+   shows who is in the shared meeting room *now*, not who attended a class
+   that already ended, so a cancelled later class would otherwise get its
+   lingerers marked into the earlier one (happened 2026-10-10). See
+   `pickSubject`'s `UNATTENDED` branches in `mark-attendance.mjs` for the
+   exact conditions.
 2. **Emails a report** for every outcome (skipped / written / failed) via
    `lib/notify.mjs` -- reusing `zoom-recordings`' Gmail-send pattern
    (`lib/gmailAuth.mjs`, its own `gmail.send`-only OAuth token, entirely

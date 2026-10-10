@@ -116,7 +116,7 @@ async function loadTimetable(config, drive) {
   return timetableRows;
 }
 
-// Returns { subjectCode, detection: "override"|"auto-live"|"auto-recent"|"manual-prompt"|"skipped-no-schedule"|"skipped-ambiguous", scheduleSlot, skipInfo }
+// Returns { subjectCode, detection: "override"|"auto-live"|"auto-recent"|"manual-prompt"|"skipped-no-schedule"|"skipped-none-live"|"skipped-ambiguous"|"skipped-recent-only", scheduleSlot, skipInfo }
 // -- scheduleSlot (label/rawCell/tier) is null for "override", populated
 // otherwise, for the run log to capture exactly how the subject was decided
 // without having to re-derive it from prose. subjectCode is null only for
@@ -145,6 +145,21 @@ async function pickSubject(config, timetableRows, rl) {
       return { subjectCode: null, detection: "skipped-no-schedule", scheduleSlot: null, skipInfo: { reason: "Today's date isn't in the schedule sheet." } };
     }
     throw new Error("Today's date isn't in the schedule sheet. Pass --subject to skip auto-detection.");
+  }
+  // Unattended runs only act on a slot that is live right now. A "recent"
+  // match means the class already ended, but the participant list is a live
+  // snapshot of the one shared meeting link -- so it shows whoever is in the
+  // room at this moment, not who attended that class. Found live
+  // (2026-10-10): the 12:00 class was cancelled (its cell blanked), so the
+  // 12:30 firing fell back to the 10:45 class (MC) as "recent" and marked the
+  // 4 people waiting in the room for the cancelled class as present in MC.
+  // Every scheduled firing is ~30 min into its own slot, so a real class is
+  // always "live" when it fires; "recent" only ever means "this slot has no
+  // class". Manual runs keep the fallback (a person chose to run it then).
+  if (UNATTENDED && tier === "recent" && candidates.length > 0) {
+    const reason = `No class is live right now; ${candidates.map((c) => `${c.subjectCode} (${c.slot.label}, ${c.slot.start}-${c.slot.end})`).join(", ")} already ended, and the Zoom room now wouldn't show who attended it.`;
+    console.log(`Skipping (unattended): ${reason}`);
+    return { subjectCode: null, detection: "skipped-recent-only", scheduleSlot: null, skipInfo: { reason, allToday: allToday.map((c) => ({ label: c.slot.label, subjectCode: c.subjectCode, rawCell: c.rawCell })) } };
   }
   if (candidates.length === 1) {
     const c = candidates[0];
