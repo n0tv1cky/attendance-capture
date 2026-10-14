@@ -38,7 +38,7 @@ import readline from "node:readline/promises";
 
 import { getGoogleAuthClient } from "./lib/googleAuth.mjs";
 import { fetchScheduleWorkbook, parseTimetable, parseLegend, findCandidateSessions, findSlotByColumn, countSessionOccurrences } from "./lib/schedule.mjs";
-import { listSubjectTabs, loadTab, pickActiveTab, writePresent, ensureSessionHeaderDate } from "./lib/attendanceSheet.mjs";
+import { listSubjectTabs, loadTab, resolveSessionColumn, toIsoDate, writePresent, ensureSessionHeaderDate } from "./lib/attendanceSheet.mjs";
 import { loadParticipants, parseParticipantList, readParticipantsViaAccessibility } from "./lib/participants.mjs";
 import { matchParticipant } from "./lib/match.mjs";
 import { isInMeeting, joinMeeting, leaveMeeting, ensureParticipantsPanelOpen, ensureMutedAndVideoOff } from "./lib/zoomMeeting.mjs";
@@ -70,6 +70,15 @@ const SESSION_OVERRIDE = flagValue("--session") ? parseInt(flagValue("--session"
 // also given; the session number counts through that column.
 const TIME_SLOT = flagValue("--time-slot") != null ? parseInt(flagValue("--time-slot"), 10) : null;
 const PARTICIPANTS_FILE = flagValue("--participants-file");
+// --date YYYY-MM-DD: the date of the class being marked, for replaying a past
+// class (e.g. from a saved participant snapshot). Drives the session count,
+// the dated-header lookup and the header stamp. Needs --subject or
+// --time-slot, since live detection only makes sense for today.
+const DATE_ARG = flagValue("--date");
+if (DATE_ARG != null && !/^\d{4}-\d{2}-\d{2}$/.test(DATE_ARG)) throw new Error(`--date must be YYYY-MM-DD, got "${DATE_ARG}".`);
+// End of that day, so every slot of the day counts as started; for a live
+// run, now.
+const CLASS_DATE = DATE_ARG ? new Date(`${DATE_ARG}T23:59:00`) : new Date();
 const CONFIG_PATH = flagValue("--config") ?? new URL("./config.json", import.meta.url).pathname;
 
 // Set as soon as a live participant snapshot is written to disk (see main()),
@@ -131,12 +140,14 @@ async function pickSubject(config, timetableRows, rl) {
   }
 
   if (TIME_SLOT != null) {
-    const slot = findSlotByColumn(timetableRows, config, TIME_SLOT);
+    const slot = findSlotByColumn(timetableRows, config, TIME_SLOT, CLASS_DATE);
     const subjectCode = SUBJECT_OVERRIDE ? resolveSubjectArg(SUBJECT_OVERRIDE, config.subjectCodeMap) : slot.subjectCode;
     if (!subjectCode) throw new Error(`--subject "${SUBJECT_OVERRIDE}" isn't a known abbreviation or "DSM <N>" code.`);
     console.log(`Using --time-slot ${TIME_SLOT}: ${subjectCode} ("${slot.rawCell}")`);
     return { subjectCode, detection: "override-time-slot", scheduleSlot: { label: `column ${TIME_SLOT}`, rawCell: slot.rawCell, tier: "override", column: TIME_SLOT } };
   }
+
+  if (DATE_ARG) throw new Error("--date needs --subject or --time-slot (auto-detection only works for a class happening now).");
 
   const { todayRow, candidates, allToday, tier } = findCandidateSessions(timetableRows, config, new Date());
   if (!todayRow) {
@@ -165,7 +176,7 @@ async function pickSubject(config, timetableRows, rl) {
     const c = candidates[0];
     const tierDesc = tier === "live" ? "is happening right now" : "ended a while ago but is the most recent class today";
     console.log(`Auto-detected: ${c.subjectCode} (${c.slot.label}, "${c.rawCell}") ${tierDesc}.`);
-    return { subjectCode: c.subjectCode, detection: `auto-${tier}`, scheduleSlot: { label: c.slot.label, rawCell: c.rawCell, tier, column: c.slot.column } };
+    return { subjectCode: c.subjectCode, detection: `auto-${tier}`, scheduleSlot: { label: c.slot.label, rawCell: c.rawCell, tier, column: c.slot.column, start: c.slot.start, end: c.slot.end } };
   }
 
   console.log("\nCouldn't auto-detect a single current class. Today's scheduled classes:");
@@ -314,16 +325,24 @@ async function main() {
       console.log(`  ${prefetchedLines.length} participant(s) found; snapshot saved to ${SNAPSHOT_PATH}`);
     }
 
-    // The session number is derived from the schedule (how many times this
-    // subject has met, chronologically, up to today), not from the
-    // attendance sheet's own fill state -- see countSessionOccurrences in
-    // lib/schedule.mjs for why: a fill-based "which column looks partially
-    // done" heuristic can't distinguish "today's column, partly filled so
-    // far" from "a past column with a genuine permanent absentee," and will
-    // silently pick the wrong one. --session still wins if given explicitly.
-    const sessionDetection = SESSION_OVERRIDE != null ? "override" : "schedule-occurrence-count";
-    const sessionNumber = SESSION_OVERRIDE ?? countSessionOccurrences(timetableRows, subjectCode, config, new Date(), scheduleSlot?.column ?? null);
-    console.log(`Session number: ${sessionNumber}${SESSION_OVERRIDE != null ? " (--session override)" : ` (${subjectCode} has met ${sessionNumber} time(s) up to today, per the schedule)`}`);
+    // A class is identified by its DATE (plus which of that day's classes of
+    // this subject it is, on the rare day it meets twice). The sheet's
+    // "Session N" number is only a label: resolveSessionColumn (see
+    // lib/attendanceSheet.mjs) first looks for a column whose header is
+    // already stamped with this date, and only falls back to the schedule's
+    // occurrence count (countSessionOccurrences) for a new date -- refusing
+    // when that count disagrees with the dated headers, since the count
+    // drifts whenever the timetable is edited after the fact. --session
+    // still wins if given explicitly.
+    const classDate = toIsoDate(CLASS_DATE);
+    let counted = null;
+    let sameDayIndex = 1;
+    if (timetableRows) {
+      counted = countSessionOccurrences(timetableRows, subjectCode, config, CLASS_DATE, scheduleSlot?.column ?? null);
+      const dayBefore = new Date(CLASS_DATE.getFullYear(), CLASS_DATE.getMonth(), CLASS_DATE.getDate() - 1, 23, 59);
+      sameDayIndex = Math.max(1, counted - countSessionOccurrences(timetableRows, subjectCode, config, dayBefore));
+      console.log(`Class date: ${classDate}${sameDayIndex > 1 ? ` (class #${sameDayIndex} of ${subjectCode} that day)` : ""}; the schedule counts it as Session ${counted}.`);
+    }
 
     console.log(`\nLoading roster tab(s) for ${subjectCode}...`);
     const tabsBySubject = await listSubjectTabs(sheets, config.attendanceSheet.id, Object.values(config.subjectCodeMap));
@@ -338,11 +357,13 @@ async function main() {
 
     // Multiple tabs for one subject are a session-number-range split of the
     // SAME roster, not independent rosters (confirmed against real data --
-    // see lib/attendanceSheet.mjs' pickActiveTab) -- so exactly one tab is
+    // see lib/attendanceSheet.mjs' resolveSessionColumn) -- so exactly one tab is
     // "active" for this run, and matching happens against that tab alone to
     // avoid double-counting the same student appearing in every tab.
-    const { tab, targetCol } = pickActiveTab(tabs, sessionNumber);
-    console.log(`  active tab: "${tab.tabTitle}" -> Session ${targetCol.sessionNumber} (${tab.students.length} students)`);
+    const { tab, targetCol, detection: sessionDetection, warnings: sessionWarnings } = resolveSessionColumn(tabs, { counted, classDate, sameDayIndex, override: SESSION_OVERRIDE });
+    for (const w of sessionWarnings) console.log(`  NOTE: ${w}`);
+    const detectionDesc = { override: "--session override", "header-date": `header already dated ${classDate}`, "schedule-count": "schedule count, consistent with the sheet" }[sessionDetection];
+    console.log(`  active tab: "${tab.tabTitle}" -> Session ${targetCol.sessionNumber} [${detectionDesc}] (${tab.students.length} students)`);
 
     const participantSource = PARTICIPANTS_FILE ? "file" : "zoom-accessibility";
     let participants;
@@ -425,7 +446,7 @@ async function main() {
     if (APPLY) {
       ({ written, writtenRowIndices } = await writePresent(sheets, config.attendanceSheet.id, tab, targetCol, rowsToMark, config.attendanceSheet.presentValue));
       console.log(`\nWrote "${config.attendanceSheet.presentValue}" for ${written} student(s).`);
-      const headerUpdate = await ensureSessionHeaderDate(sheets, config.attendanceSheet.id, tab, targetCol, config.attendanceSheet.columns, new Date());
+      const headerUpdate = await ensureSessionHeaderDate(sheets, config.attendanceSheet.id, tab, targetCol, config.attendanceSheet.columns, CLASS_DATE);
       if (headerUpdate.updated) console.log(`Header updated to "${headerUpdate.newHeader}".`);
     } else {
       console.log("\nDry run only -- nothing written. Re-run with --apply to write these to the sheet.");
@@ -457,6 +478,13 @@ async function main() {
       tab: tab.tabTitle,
       sessionNumber: targetCol.sessionNumber,
       sessionDetection,
+      // Date-keyed identity shared with zoom-recordings / msdsm-notes: a
+      // class is (subjectCode, classDate, classStart); sessionNumber is the
+      // sheet's label for it.
+      classDate,
+      classStart: scheduleSlot?.start ?? null,
+      scheduleCount: counted,
+      sessionWarnings,
       participantSource,
       participantsFile: PARTICIPANTS_FILE ?? null,
       participantsCount: participants.length,
@@ -532,7 +560,7 @@ main().catch(async (err) => {
   if (UNATTENDED) {
     try {
       const config = loadConfig();
-      const note = SNAPSHOT_PATH ? `\n\nParticipants were captured before the failure: ${SNAPSHOT_PATH}\nReplay with: node mark-attendance.mjs --apply --participants-file "${SNAPSHOT_PATH}" --subject <code> --session <n>` : "";
+      const note = SNAPSHOT_PATH ? `\n\nParticipants were captured before the failure: ${SNAPSHOT_PATH}\nReplay with: node mark-attendance.mjs --apply --participants-file "${SNAPSHOT_PATH}" --subject <code> --session <n> --date ${toIsoDate(CLASS_DATE)}` : "";
       await sendNotification(config, buildFailedEmail({ message: err.message + note }));
     } catch {
       // loadConfig()/sendNotification() failing here shouldn't mask the

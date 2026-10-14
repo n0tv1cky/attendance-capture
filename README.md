@@ -25,7 +25,31 @@ maintains specifically for coursewise attendance — one tab per subject code,
 students as rows, "Session N" columns filled in as classes happen. That's
 what `config.json`'s `attendanceSheet` points at.
 
-**Session number comes from counting the schedule, not from parsing a
+**A class is identified by its date; "Session N" is only the sheet's
+label for it.** The same rule is shared with `zoom-recordings` and
+`msdsm-notes`: a class is *(course, date, start time)*, and session N is the
+Nth class of the course actually held, in date/time order. The sheet's
+columns are fixed `Session 1..N` by the program office, so a number still
+has to be picked; `resolveSessionColumn` in `lib/attendanceSheet.mjs` does it
+date-first:
+
+1. A column whose header is already stamped with the class date
+   (`Session 6 (10-Oct-26)`) is used outright: the k-th dated column for the
+   k-th class that day. Re-runs and replays can't drift.
+2. For a new date, the schedule count below picks the column, but only if
+   the sheet agrees: that column isn't dated for another day, no later
+   column is dated before it, no earlier one after it, and the previous
+   column isn't completely blank and undated. Otherwise the run refuses
+   (unattended runs email the reason and a replay command) instead of
+   guessing. This catches the timetable being edited after the fact (the
+   2026-10-05 SM10 run counted 11 because an extra SM cell existed then)
+   and an earlier class never having been recorded.
+3. After writing, the header is stamped with the date, binding the column.
+
+Each run logs `classDate`, `classStart` and `scheduleCount` alongside
+`sessionNumber` in `runs.jsonl`, so other tools can key on the date.
+
+**The schedule count comes from counting the schedule, not from parsing a
 number out of it, and not from the attendance sheet's fill state either.**
 The schedule's timetable cells are inconsistent about where a session
 number lives — some subjects put it in parens (`DSM 101 (2)`), others glue
@@ -50,8 +74,8 @@ per-cell. Counting the schedule sidesteps needing that entirely.
 `DSM 101(21 to 40)` look like a student roll-number split by name, but both
 tabs list the same 34 students — they're actually a **session-number-range**
 split (Sessions 1–20 vs 21–40), because that subject runs 40 sessions total.
-Confirmed by reading the actual data, not assumed. `pickActiveTab()` in
-`lib/attendanceSheet.mjs` picks whichever tab currently has room and matches
+Confirmed by reading the actual data, not assumed. `resolveSessionColumn()`
+in `lib/attendanceSheet.mjs` searches both tabs' columns together and matches
 participants against that tab alone, so a student never gets double-matched
 across both.
 
@@ -191,6 +215,7 @@ against the roster, and prints the full plan — **without writing anything**.
 ```bash
 --subject ME              # override auto-detected subject (abbreviation or "DSM 107")
 --session 5               # override auto-picked session column
+--date 2026-10-05         # date of the class being marked, for replaying a past class (needs --subject or --time-slot); drives the count, the dated-header lookup and the header stamp
 --time-slot 8             # one-off class in timetable column 8 (0-based), for slots not in config.json's timeSlots (e.g. an extra column added to the schedule). Subject comes from today's cell there (or --subject); the session number counts through that column. No config/launchd change needed
 --participants-file p.txt # read the participant list from a file, skipping Zoom entirely (no join/leave)
 --no-leave                # don't auto-leave even if this run is the one that joined
