@@ -312,6 +312,33 @@ right now," logs it, emails a one-line "skipped" report, and touches nothing
    never email -- only `--unattended` does, since a human watching the
    terminal doesn't need an email about what they just watched happen.
 
+### Cancelling a class
+
+When you hear a class is off (text, call), **delete its event from the Term
+calendar**. Every run checks the calendar live, before touching Zoom
+(`lib/calendarCheck.mjs`), and a deleted class is skipped with a
+"cancelled on your calendar" email. calendar-sync won't recreate the event,
+and both tools leave cancelled classes out of session numbering, so the next
+real class keeps the right "Session N" even if the admins never remove the
+cell from the timetable.
+
+- **Undo:** restore the event from Google Calendar's bin. If the bin no
+  longer has it, delete its entry under `"cancelled"` in
+  `~/.calendar-sync/cancellations.json`.
+- **How a deletion is told apart from calendar-sync's own** (a cell blanked
+  on the sheet leaves the same kind of deleted-event record): calendar-sync
+  records every event id it deletes. See `lib/cancellations.mjs`, an
+  identical copy of calendar-sync's.
+- **Login:** reuses calendar-sync's cached token
+  (`~/.calendar-sync/google-oauth-token.json`; same OAuth app). If it's
+  missing or expired, the run carries on as before and the report email
+  says the check failed.
+
+The schedule `.xlsx` itself is only re-downloaded when Drive's checksum
+says it changed (`fetchScheduleWorkbookCached`, cached in
+`~/.attendance-sync/schedule-cache.xlsx`). When it did change, the run log
+lists which cells changed.
+
 ### One-time setup for scheduled runs
 
 ```bash

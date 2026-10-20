@@ -37,7 +37,9 @@ import path from "node:path";
 import readline from "node:readline/promises";
 
 import { getGoogleAuthClient } from "./lib/googleAuth.mjs";
-import { fetchScheduleWorkbook, parseTimetable, parseLegend, findCandidateSessions, findSlotByColumn, countSessionOccurrences } from "./lib/schedule.mjs";
+import { fetchScheduleWorkbookCached, parseTimetable, parseLegend, findCandidateSessions, findSlotByColumn, countSessionOccurrences, diffTimetables, classKey } from "./lib/schedule.mjs";
+import { refreshCancellations } from "./lib/calendarCheck.mjs";
+import { loadCancellations, cancelledKeySet } from "./lib/cancellations.mjs";
 import { listSubjectTabs, loadTab, resolveSessionColumn, toIsoDate, writePresent, ensureSessionHeaderDate } from "./lib/attendanceSheet.mjs";
 import { loadParticipants, parseParticipantList, readParticipantsViaAccessibility } from "./lib/participants.mjs";
 import { matchParticipant } from "./lib/match.mjs";
@@ -97,6 +99,10 @@ function loadConfig() {
   raw.logging.runsLogFile = expandHome(raw.logging.runsLogFile);
   raw.logging.participantsLogFile = expandHome(raw.logging.participantsLogFile);
   raw.notifications.tokenFile = expandHome(raw.notifications.tokenFile);
+  if (raw.calendarCheck) {
+    raw.calendarCheck.tokenFile = expandHome(raw.calendarCheck.tokenFile);
+    raw.calendarCheck.cancellationsFile = expandHome(raw.calendarCheck.cancellationsFile);
+  }
   return raw;
 }
 
@@ -111,10 +117,20 @@ function resolveSubjectArg(rawArg, subjectCodeMap) {
 // countSessionOccurrences in lib/schedule.mjs) -- skipped entirely only when
 // both --subject and --session are given explicitly, since nothing in this
 // run would use it.
+//
+// Downloads the file only when Drive's checksum says it changed (see
+// fetchScheduleWorkbookCached), and then lists which cells changed since the
+// last copy -- handy for spotting a class the admins cleared or moved.
 async function loadTimetable(config, drive) {
   console.log("Reading schedule sheet...");
-  const workbook = await fetchScheduleWorkbook(drive, config.scheduleFile.id);
+  const { workbook, fromCache, previousWorkbook } = await fetchScheduleWorkbookCached(drive, config.scheduleFile.id, path.dirname(config.logging.runsLogFile));
   const timetableRows = parseTimetable(workbook, config.scheduleFile.sheetName, config.scheduleFile.legendMarker);
+  if (fromCache) console.log("  unchanged since the last run -- using the cached copy.");
+  else if (previousWorkbook) {
+    const changes = diffTimetables(parseTimetable(previousWorkbook, config.scheduleFile.sheetName, config.scheduleFile.legendMarker), timetableRows);
+    console.log(`  changed since the last run (${changes.length} cell(s)):`);
+    for (const c of changes) console.log(`    ${c.date} ${c.header || `column ${c.column}`}: "${c.before}" -> "${c.after}"`);
+  }
 
   const legend = parseLegend(workbook, config.scheduleFile.sheetName, config.scheduleFile.legendMarker);
   for (const [abbrev, code] of Object.entries(legend)) {
@@ -131,7 +147,7 @@ async function loadTimetable(config, drive) {
 // without having to re-derive it from prose. subjectCode is null only for
 // the two "skipped-*" outcomes (--unattended only -- see below); skipInfo
 // carries what a human/notification needs to explain why.
-async function pickSubject(config, timetableRows, rl) {
+async function pickSubject(config, timetableRows, rl, cancelledKeys) {
   if (SUBJECT_OVERRIDE && TIME_SLOT == null) {
     const resolved = resolveSubjectArg(SUBJECT_OVERRIDE, config.subjectCodeMap);
     if (!resolved) throw new Error(`--subject "${SUBJECT_OVERRIDE}" isn't a known abbreviation or "DSM <N>" code.`);
@@ -174,6 +190,15 @@ async function pickSubject(config, timetableRows, rl) {
   }
   if (candidates.length === 1) {
     const c = candidates[0];
+    // Cancelled by deleting its calendar event (see lib/calendarCheck.mjs).
+    // Checked before Zoom is touched: the room may still hold people waiting
+    // for a class that isn't happening.
+    if (cancelledKeys.has(classKey(c.subjectCode, new Date(), c.slot.label))) {
+      const reason = `${c.subjectCode} (${c.slot.label}, ${c.slot.start}-${c.slot.end}) is cancelled -- its event was deleted from your calendar. Restore it from Calendar's bin to undo.`;
+      if (!UNATTENDED) throw new Error(`${reason} Or pass --subject to mark it anyway.`);
+      console.log(`Skipping (unattended): ${reason}`);
+      return { subjectCode: null, detection: "skipped-cancelled", scheduleSlot: null, skipInfo: { reason, allToday: allToday.map((x) => ({ label: x.slot.label, subjectCode: x.subjectCode, rawCell: x.rawCell })) } };
+    }
     const tierDesc = tier === "live" ? "is happening right now" : "ended a while ago but is the most recent class today";
     console.log(`Auto-detected: ${c.subjectCode} (${c.slot.label}, "${c.rawCell}") ${tierDesc}.`);
     return { subjectCode: c.subjectCode, detection: `auto-${tier}`, scheduleSlot: { label: c.slot.label, rawCell: c.rawCell, tier, column: c.slot.column, start: c.slot.start, end: c.slot.end } };
@@ -260,7 +285,35 @@ async function main() {
     // subject and session pinned explicitly).
     const timetableRows = SUBJECT_OVERRIDE && SESSION_OVERRIDE != null && TIME_SLOT == null ? null : await loadTimetable(config, drive);
 
-    const { subjectCode, detection: subjectDetection, scheduleSlot, skipInfo } = await pickSubject(config, timetableRows, rl);
+    // Classes cancelled on the calendar -- both to skip one about to be
+    // marked and to keep them out of session numbering. Fails open: if the
+    // calendar can't be read, the stored list (possibly empty) is used, the
+    // run carries on, and the report email says so.
+    let cancelledKeys = new Set();
+    let calendarCheck = { status: "not-configured" };
+    const check = config.calendarCheck;
+    if (timetableRows && check?.calendarId && !check.calendarId.startsWith("<")) {
+      try {
+        const { store, changes } = await refreshCancellations(check, config.googleOAuth.clientSecretFile);
+        cancelledKeys = cancelledKeySet(store);
+        calendarCheck = { status: "ok", cancelledCount: cancelledKeys.size, newlyCancelled: changes.added.map((c) => c.key), restored: changes.restored.map((c) => c.key) };
+        for (const c of changes.added) console.log(`  cancelled on the calendar: ${c.key}`);
+        for (const c of changes.restored) console.log(`  restored on the calendar: ${c.key}`);
+      } catch (err) {
+        try {
+          cancelledKeys = cancelledKeySet(loadCancellations(check.cancellationsFile));
+        } catch {
+          // unreadable store -- carry on with nothing cancelled
+        }
+        calendarCheck = { status: "failed", error: err.message, cancelledCount: cancelledKeys.size };
+        console.warn(`WARNING: couldn't check the calendar for cancelled classes (${err.message}) -- using the ${cancelledKeys.size} already on record.`);
+      }
+    }
+    const calendarNote = calendarCheck.status === "failed"
+      ? `Couldn't check the calendar for a cancellation (${calendarCheck.error}). Attendance was taken as usual.`
+      : null;
+
+    const { subjectCode, detection: subjectDetection, scheduleSlot, skipInfo } = await pickSubject(config, timetableRows, rl, cancelledKeys);
 
     if (subjectCode === null) {
       // --unattended skip path (see pickSubject): nothing to do, and
@@ -282,6 +335,7 @@ async function main() {
         subjectCode: null,
         subjectDetection,
         skipInfo,
+        calendarCheck,
         durationMs: Date.now() - runStartedAt,
       });
       if (!isNoScheduleDay) {
@@ -338,9 +392,9 @@ async function main() {
     let counted = null;
     let sameDayIndex = 1;
     if (timetableRows) {
-      counted = countSessionOccurrences(timetableRows, subjectCode, config, CLASS_DATE, scheduleSlot?.column ?? null);
+      counted = countSessionOccurrences(timetableRows, subjectCode, config, CLASS_DATE, scheduleSlot?.column ?? null, cancelledKeys);
       const dayBefore = new Date(CLASS_DATE.getFullYear(), CLASS_DATE.getMonth(), CLASS_DATE.getDate() - 1, 23, 59);
-      sameDayIndex = Math.max(1, counted - countSessionOccurrences(timetableRows, subjectCode, config, dayBefore));
+      sameDayIndex = Math.max(1, counted - countSessionOccurrences(timetableRows, subjectCode, config, dayBefore, null, cancelledKeys));
       console.log(`Class date: ${classDate}${sameDayIndex > 1 ? ` (class #${sameDayIndex} of ${subjectCode} that day)` : ""}; the schedule counts it as Session ${counted}.`);
     }
 
@@ -485,6 +539,7 @@ async function main() {
       classStart: scheduleSlot?.start ?? null,
       scheduleCount: counted,
       sessionWarnings,
+      calendarCheck,
       participantSource,
       participantsFile: PARTICIPANTS_FILE ?? null,
       participantsCount: participants.length,
@@ -520,6 +575,7 @@ async function main() {
           subjectDetection,
           scheduleSlot,
           joinedByUs,
+          notes: calendarNote ? [calendarNote] : [],
         })
       );
     }

@@ -62,6 +62,14 @@
     "tokenFile": "~/.attendance-sync/google-oauth-token.json"
   },
 
+  "calendarCheck": {
+    "calendarId": "<YOUR_GOOGLE_CALENDAR_ID>",
+    "sourceTag": "msdsm-schedule-sync",
+    "tokenFile": "~/.calendar-sync/google-oauth-token.json",
+    "cancellationsFile": "~/.calendar-sync/cancellations.json",
+    "note": "Deleting a class's event from the Term calendar cancels it: the run skips it and session numbering leaves it out (see lib/calendarCheck.mjs, lib/cancellations.mjs). Reads calendar-sync's own login (same OAuth app, already has Calendar access) and shares its cancellations file. Real calendarId goes in config.local.json."
+  },
+
   "notifications": {
     "toEmail": "<YOUR_INSTITUTE_EMAIL>",
     "additionalToEmails": [],
