@@ -322,6 +322,9 @@ and both tools leave cancelled classes out of session numbering, so the next
 real class keeps the right "Session N" even if the admins never remove the
 cell from the timetable.
 
+- **Only before the class ends.** Deleting a class that already happened
+  doesn't cancel it (that would renumber every later session); calendar-sync
+  just puts the event back.
 - **Undo:** restore the event from Google Calendar's bin. If the bin no
   longer has it, delete its entry under `"cancelled"` in
   `~/.calendar-sync/cancellations.json`.
