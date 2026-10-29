@@ -367,19 +367,49 @@ cp scripts/attendance/run-scheduled.sh ~/.attendance-sync/run-scheduled.sh
 
 Editing the repo copy alone has no effect on the live job until this is done.
 
-### Changing the schedule
+### Evidence captures (15th / 45th minute)
 
-If `config.json`'s `timeSlots` ever change (new term, different slot times),
-recompute the `StartCalendarInterval` entries in
-`com.n0tv1cky.attendance-sync.plist` (each is slot-start + 30 min, one dict
-per weekday/weekend-day + slot combination -- see the plist's own comment)
-and reload:
+A second LaunchAgent, `com.n0tv1cky.attendance-capture`, runs
+`mark-attendance.mjs --capture-only` at each of
+`config.json`'s `scheduledRuns.evidenceMinutes` into every class slot
+(15 and 45 by default, either side of the marking run at 30). A capture
+only saves who is in the room, to `~/.attendance-sync/snapshots/` (tagged
+`purpose: "evidence"` and the minute). It never writes to the sheet and
+never emails; a failed capture is only logged, in
+`~/.attendance-sync/last-capture-run.log` and `runs.jsonl`
+(`mode: "evidence-capture"`). Like a marking run, it skips cancelled
+classes, and it only joins Zoom if you aren't in the meeting already.
+
+When a student says they dropped out right when attendance was taken,
+check every capture of that class:
 
 ```bash
-launchctl bootout gui/$(id -u)/com.n0tv1cky.attendance-sync
-cp scripts/attendance/com.n0tv1cky.attendance-sync.plist ~/Library/LaunchAgents/
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.n0tv1cky.attendance-sync.plist
+node who-was-there.mjs --subject DSM101 --date 2026-10-19 --name "<student>"
+node who-was-there.mjs --subject DSM101 --date 2026-10-19   # everyone, one column per capture
 ```
+
+Zoom names are matched to the roster the same way marking does. Seen at 15
+and 45 but not at 30 supports the claim, and you can add them by hand. Seen
+at none of them is good evidence they weren't there. Absence from one
+capture only means they weren't in the room at that minute.
+
+### Changing the schedule
+
+Firing times are generated from `config.json`: `timeSlots` (slot start
+times) and `scheduledRuns` (`markMinute` for marking, `evidenceMinutes` for
+captures). After changing either, regenerate both plists, redeploy the run
+scripts and reload both agents:
+
+```bash
+node install-schedule.mjs --dry-run
+```
+
+```bash
+node install-schedule.mjs
+```
+
+The first just prints the firing times. Don't edit the plists by hand;
+the next install overwrites them.
 
 ### Useful commands
 

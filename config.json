@@ -49,6 +49,12 @@
       { "column": 7, "label": "Session-IV", "start": "16:00", "end": "17:00" }
     ]
   },
+  "scheduledRuns": {
+    "markMinute": 30,
+    "evidenceMinutes": [15, 45],
+    "toleranceMinutes": 5,
+    "note": "Minutes into each class slot. markMinute: the run that writes attendance. evidenceMinutes: --capture-only runs that just save who was in the room, for checking a student's 'I dropped out at minute 30' claim (who-was-there.mjs). toleranceMinutes: how late a capture firing may land and still count. After changing these, run: node install-schedule.mjs"
+  },
   "liveBufferMinutes": 15,
   "slotGraceMinutes": 180,
 
