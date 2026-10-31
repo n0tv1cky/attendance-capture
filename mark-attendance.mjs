@@ -272,13 +272,16 @@ async function main() {
 
   // Scheduled runs only: a manual run is always deliberate, so it's never
   // blocked. Local date, inclusive -- config.pauseUntil "2026-10-02" skips
-  // through the end of Oct 2 and resumes on its own the day after. No email
-  // (the whole point is a quiet inbox); the skip is still logged.
+  // through the end of Oct 2 and resumes on its own the day after. A local
+  // date-time ("2026-10-31T13:00") pauses only until that moment, for
+  // skipping some of a day's classes. No email (the whole point is a quiet
+  // inbox); the skip is still logged.
   if (UNATTENDED && config.pauseUntil) {
     const d = new Date();
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    if (today <= config.pauseUntil) {
-      console.log(`Paused until ${config.pauseUntil} (inclusive) -- skipping (unattended).`);
+    const paused = config.pauseUntil.includes("T") ? d < new Date(config.pauseUntil) : today <= config.pauseUntil;
+    if (paused) {
+      console.log(`Paused until ${config.pauseUntil} -- skipping (unattended).`);
       logRun(config.logging.runsLogFile, {
         runId: makeRunId(),
         term: config.term,
