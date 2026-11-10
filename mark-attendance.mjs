@@ -32,6 +32,7 @@
 
 import { google } from "googleapis";
 import dns from "node:dns/promises";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -108,7 +109,7 @@ const CONFIG_PATH = flagValue("--config") ?? new URL("./config.json", import.met
 let SNAPSHOT_PATH = null;
 // The class a run is for, once known -- logged with a failure, so a class
 // whose marking run failed is still on record as held (resolveSessionColumn's
-// prevHeld; see findPrevHeldEvidence).
+// heldEvidence; see findHeldEvidence).
 let RUN_CLASS = null;
 
 function expandHome(p) {
@@ -149,7 +150,7 @@ function saveSnapshot(config, runId, lines, meta) {
 // not an empty meeting. A failed run on its own isn't evidence: a run that
 // failed on a locked screen says nothing about whether the class was held.
 const MIN_EVIDENCE_PARTICIPANTS = 5;
-function findPrevHeldEvidence(config, subjectCode, occurrence) {
+function findHeldEvidence(config, subjectCode, occurrence) {
   if (!occurrence) return null;
   const classDate = toIsoDate(occurrence.date);
   const dir = path.join(path.dirname(config.logging.runsLogFile), "snapshots");
@@ -173,6 +174,23 @@ function findPrevHeldEvidence(config, subjectCode, occurrence) {
     return { date: classDate, evidence: `${meta.count} in the Zoom room at ${time}, snapshot ${path.join(dir, f).replace(/\.json$/, ".txt")}` };
   }
   return null;
+}
+
+// One retry, after reopening the panel. Seen twice (2026-10-29 19:30,
+// 2026-11-09 20:45): the panel reported opened via Cmd+U, then the reader
+// couldn't see it. The 11-09 run found a meeting already open (left over
+// from the 19:30 run's timed-out join), so the panel may have been toggled
+// shut or still drawing.
+function readParticipantsWithRetry() {
+  try {
+    return readParticipantsViaAccessibility();
+  } catch (err) {
+    if (!/Participants window isn't open/.test(err.message) || isScreenLocked()) throw err;
+    console.log("  Participants list not readable -- reopening the panel and retrying once...");
+    execFileSync("sleep", ["2"]);
+    ensureParticipantsPanelOpen();
+    return readParticipantsViaAccessibility();
+  }
 }
 
 function assertScreenUnlocked() {
@@ -476,7 +494,7 @@ async function main() {
         console.log("Joined (muted, video off).");
       }
       ensureParticipantsPanelOpen();
-      const lines = readParticipantsViaAccessibility();
+      const lines = readParticipantsWithRetry();
       const snapshot = saveSnapshot(config, runId, lines, { purpose: "evidence", subjectCode, classDate, scheduleSlot, minute, targetMinute });
       console.log(`  ${lines.length} participant(s) saved to ${snapshot}`);
       logRun(config.logging.runsLogFile, { ...base, outcome: "captured", subjectCode, classDate, scheduleSlot, minute, targetMinute, participantsCount: lines.length, snapshot, zoomAutoJoined: joinedByUs, durationMs: Date.now() - runStartedAt });
@@ -545,7 +563,7 @@ async function main() {
     let prefetchedLines = null;
     if (!PARTICIPANTS_FILE) {
       console.log("\nReading participant list from Zoom (accessibility read)...");
-      prefetchedLines = readParticipantsViaAccessibility();
+      prefetchedLines = readParticipantsWithRetry();
       SNAPSHOT_PATH = saveSnapshot(config, runId, prefetchedLines, { purpose: "mark", subjectCode, classDate: toIsoDate(CLASS_DATE), scheduleSlot, minute: minutesIntoSlot(scheduleSlot?.start) });
       console.log(`  ${prefetchedLines.length} participant(s) found; snapshot saved to ${SNAPSHOT_PATH}`);
     }
@@ -562,11 +580,11 @@ async function main() {
     const classDate = toIsoDate(CLASS_DATE);
     let counted = null;
     let sameDayIndex = 1;
-    let prevHeld = null;
+    let heldEvidence = () => null;
     if (timetableRows) {
       const occurrences = listSessionOccurrences(timetableRows, subjectCode, config, CLASS_DATE, scheduleSlot?.column ?? null, cancelledKeys);
       counted = occurrences.length;
-      prevHeld = findPrevHeldEvidence(config, subjectCode, occurrences[counted - 2]);
+      heldEvidence = (n) => findHeldEvidence(config, subjectCode, occurrences[n - 1]);
       const dayBefore = new Date(CLASS_DATE.getFullYear(), CLASS_DATE.getMonth(), CLASS_DATE.getDate() - 1, 23, 59);
       sameDayIndex = Math.max(1, counted - countSessionOccurrences(timetableRows, subjectCode, config, dayBefore, null, cancelledKeys));
       console.log(`Class date: ${classDate}${sameDayIndex > 1 ? ` (class #${sameDayIndex} of ${subjectCode} that day)` : ""}; the schedule counts it as Session ${counted}.`);
@@ -588,7 +606,7 @@ async function main() {
     // see lib/attendanceSheet.mjs' resolveSessionColumn) -- so exactly one tab is
     // "active" for this run, and matching happens against that tab alone to
     // avoid double-counting the same student appearing in every tab.
-    const { tab, targetCol, detection: sessionDetection, warnings: sessionWarnings } = resolveSessionColumn(tabs, { counted, classDate, sameDayIndex, override: SESSION_OVERRIDE, prevHeld });
+    const { tab, targetCol, detection: sessionDetection, warnings: sessionWarnings } = resolveSessionColumn(tabs, { counted, classDate, sameDayIndex, override: SESSION_OVERRIDE, heldEvidence });
     for (const w of sessionWarnings) console.log(`  NOTE: ${w}`);
     const detectionDesc = { override: "--session override", "header-date": `header already dated ${classDate}`, "schedule-count": "schedule count, consistent with the sheet" }[sessionDetection];
     console.log(`  active tab: "${tab.tabTitle}" -> Session ${targetCol.sessionNumber} [${detectionDesc}] (${tab.students.length} students)`);
