@@ -53,7 +53,8 @@
     "markMinute": 30,
     "evidenceMinutes": [15, 45],
     "toleranceMinutes": 5,
-    "note": "Minutes into each class slot. markMinute: the run that writes attendance. evidenceMinutes: --capture-only runs that just save who was in the room, for checking a student's 'I dropped out at minute 30' claim (who-was-there.mjs). toleranceMinutes: how late a capture firing may land and still count. After changing these, run: node install-schedule.mjs"
+    "preClassMinutes": 10,
+    "note": "Minutes into each class slot. markMinute: the run that writes attendance. evidenceMinutes: --capture-only runs that just save who was in the room, for checking a student's 'I dropped out at minute 30' claim (who-was-there.mjs). toleranceMinutes: how late a capture firing may land and still count. preClassMinutes: how long before each slot the --pre-class run keeps the Mac awake (and warns by email if the screen is locked). After changing these, run: node install-schedule.mjs"
   },
   "liveBufferMinutes": 15,
   "slotGraceMinutes": 180,

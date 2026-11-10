@@ -393,12 +393,49 @@ and 45 but not at 30 supports the claim, and you can add them by hand. Seen
 at none of them is good evidence they weren't there. Absence from one
 capture only means they weren't in the room at that minute.
 
+### Locked screen and the pre-class run
+
+Nothing can drive Zoom while the screen is locked. Most failed runs from
+late October on were this: an idle Mac slept its display and locked before
+the run. Three things deal with it:
+
+- A third LaunchAgent, `com.n0tv1cky.attendance-preclass`
+  (`run-preclass.sh`), runs `mark-attendance.mjs --pre-class`
+  `scheduledRuns.preClassMinutes` (10) before each slot. If a class (not
+  cancelled) is about to start, it holds a `caffeinate` assertion until
+  the slot ends, so the display doesn't sleep and lock. If the screen is
+  already locked, it emails you to unlock it. It can't help with a manual
+  lock or a closed lid. Log: `~/.attendance-sync/last-preclass-run.log`.
+- Marking runs and captures check for a locked screen before touching
+  Zoom, and fail with a clear message instead of a join timeout. A
+  timed-out join has finished later and left the Mac in the meeting.
+- Unattended runs wait up to 90 s for DNS after a wake from sleep before
+  giving up.
+
+### A missed class doesn't block the next one
+
+If a class's marking run fails outright, its column stays blank. The
+next class of that subject would then refuse ("Session N has no date and no
+marks"), since that looks the same as the schedule counting one too high.
+It now carries on when there's evidence the missed class was held: a saved
+Zoom snapshot of that exact class (date and slot) with at least 5 people in
+the room, from a capture or the failed run's own read. The report email
+then names the blank session to backfill, from its snapshot:
+
+```bash
+node mark-attendance.mjs --apply --participants-file <snapshot.txt> --subject <code> --session <n> --date <YYYY-MM-DD>
+```
+
+Without such a snapshot it still refuses. Failed marking runs are now
+logged to `runs.jsonl` (`mode: "mark"`, `outcome: "failed"`) with the class
+they were for.
+
 ### Changing the schedule
 
 Firing times are generated from `config.json`: `timeSlots` (slot start
 times) and `scheduledRuns` (`markMinute` for marking, `evidenceMinutes` for
-captures). After changing either, regenerate both plists, redeploy the run
-scripts and reload both agents:
+captures, `preClassMinutes` for the keep-awake run). After changing either,
+regenerate the plists, redeploy the run scripts and reload the agents:
 
 ```bash
 node install-schedule.mjs --dry-run

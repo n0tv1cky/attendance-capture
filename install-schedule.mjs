@@ -4,6 +4,9 @@
 //                                    scheduledRuns.markMinute into each slot
 //   com.n0tv1cky.attendance-capture  evidence captures at each of
 //                                    scheduledRuns.evidenceMinutes
+//   com.n0tv1cky.attendance-preclass keeps the Mac awake from
+//                                    scheduledRuns.preClassMinutes before
+//                                    each slot (warns if it's locked)
 // One entry per (day, slot, minute) from config.timeSlots: weekday slots on
 // Mon-Fri, weekend slots on Sat/Sun. Firing on every slot whether or not a
 // class is scheduled is deliberate -- mark-attendance.mjs decides that
@@ -29,7 +32,7 @@ const agentsDir = path.join(home, "Library", "LaunchAgents");
 const dryRun = process.argv.includes("--dry-run");
 
 const config = mergeLocalConfig(repoDir, JSON.parse(fs.readFileSync(path.join(repoDir, "config.json"), "utf8")));
-const { markMinute = 30, evidenceMinutes = [] } = config.scheduledRuns ?? {};
+const { markMinute = 30, evidenceMinutes = [], preClassMinutes = 10 } = config.scheduledRuns ?? {};
 
 const WEEKDAYS = [1, 2, 3, 4, 5];
 const WEEKEND = [6, 0];
@@ -42,7 +45,7 @@ function firings(minutes) {
         for (const m of minutes) {
           const [h, mm] = slot.start.split(":").map(Number);
           const total = h * 60 + mm + m;
-          if (total >= 24 * 60) throw new Error(`${slot.label} + ${m} min runs past midnight -- not supported.`);
+          if (total >= 24 * 60 || total < 0) throw new Error(`${slot.label} + ${m} min crosses midnight -- not supported.`);
           out.push({ day, hour: Math.floor(total / 60), minute: total % 60, label: `${slot.label}+${m}` });
         }
       }
@@ -113,6 +116,12 @@ const agents = [
     script: "run-capture.sh",
     entries: firings(evidenceMinutes),
     comment: `Evidence captures (no sheet writes) at ${evidenceMinutes.join(" and ")} min into each class slot.`,
+  },
+  {
+    label: "com.n0tv1cky.attendance-preclass",
+    script: "run-preclass.sh",
+    entries: firings([-preClassMinutes]),
+    comment: `Keeps the Mac awake from ${preClassMinutes} min before each class slot to its end; emails if the screen is locked.`,
   },
 ];
 
