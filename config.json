@@ -1,10 +1,10 @@
 {
-  "term": "MSDSM Batch 6 - Term 1",
+  "term": "MSDSM Batch 6 - Term 2",
 
   "scheduleFile": {
     "id": "<YOUR_SCHEDULE_SHEET_ID>",
     "note": "Raw .xlsx on Drive (view-only) -- read via Drive files.get(alt=media) + the xlsx package, not the Sheets API.",
-    "sheetName": "Sheet1",
+    "sheetName": "Time Table",
     "legendMarker": "Course Code",
     "headerRow": {
       "date": "Date",
@@ -25,14 +25,13 @@
   },
 
   "subjectCodeMap": {
-    "ME": "DSM 107",
-    "MC": "DSM 104",
-    "BR": "DSM 106",
-    "SM": "DSM 108",
-    "MP": "DSM 109",
-    "PS": "DSM 101",
-    "PFDS": "DSM 102",
-    "DS": "DSM 103"
+    "MM": "DSM 201",
+    "OB": "DSM 202",
+    "OM": "DSM 203",
+    "UFSFF": "DSM 204",
+    "205": "DSM 205",
+    "206": "DSM 206",
+    "207": "DSM 207"
   },
 
   "nonClassMarkers": ["holiday", "mid term", "end term", "iim indore", "iit indore", "quiz"],
@@ -43,10 +42,10 @@
       { "column": 3, "label": "Session-II", "start": "20:15", "end": "21:15" }
     ],
     "weekend": [
-      { "column": 4, "label": "Session-I", "start": "10:45", "end": "11:45" },
-      { "column": 5, "label": "Session-II", "start": "12:00", "end": "13:00" },
-      { "column": 6, "label": "Session-III", "start": "14:45", "end": "15:45" },
-      { "column": 7, "label": "Session-IV", "start": "16:00", "end": "17:00" }
+      { "column": 4, "label": "Daytime-I", "start": "10:45", "end": "11:45" },
+      { "column": 5, "label": "Daytime-II", "start": "12:00", "end": "13:00" },
+      { "column": 6, "label": "Daytime-III", "start": "14:45", "end": "15:45" },
+      { "column": 7, "label": "Daytime-IV", "start": "16:00", "end": "17:00" }
     ]
   },
   "scheduledRuns": {
@@ -56,6 +55,9 @@
     "preClassMinutes": 10,
     "note": "Minutes into each class slot. markMinute: the run that writes attendance. evidenceMinutes: --capture-only runs that just save who was in the room, for checking a student's 'I dropped out at minute 30' claim (who-was-there.mjs). toleranceMinutes: how late a capture firing may land and still count. preClassMinutes: how long before each slot the --pre-class run keeps the Mac awake (and warns by email if the screen is locked). After changing these, run: node install-schedule.mjs"
   },
+  "pauseRanges": [
+    { "from": "2026-12-12", "to": "2026-12-27", "reason": "campus immersion" }
+  ],
   "liveBufferMinutes": 15,
   "slotGraceMinutes": 180,
 
@@ -71,7 +73,7 @@
 
   "calendarCheck": {
     "calendarId": "<YOUR_GOOGLE_CALENDAR_ID>",
-    "sourceTag": "msdsm-schedule-sync",
+    "sourceTag": "msdsm-schedule-sync-term2",
     "tokenFile": "~/.calendar-sync/google-oauth-token.json",
     "cancellationsFile": "~/.calendar-sync/cancellations.json",
     "note": "Deleting a class's event from the Term calendar cancels it: the run skips it and session numbering leaves it out (see lib/calendarCheck.mjs, lib/cancellations.mjs). Reads calendar-sync's own login (same OAuth app, already has Calendar access) and shares its cancellations file. Real calendarId goes in config.local.json."

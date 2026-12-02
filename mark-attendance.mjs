@@ -246,7 +246,7 @@ async function loadTimetable(config, drive) {
   const { workbook, fromCache, previousWorkbook } = await fetchScheduleWorkbookCached(drive, config.scheduleFile.id, path.dirname(config.logging.runsLogFile));
   const timetableRows = parseTimetable(workbook, config.scheduleFile.sheetName, config.scheduleFile.legendMarker);
   if (fromCache) console.log("  unchanged since the last run -- using the cached copy.");
-  else if (previousWorkbook) {
+  else if (previousWorkbook?.Sheets[config.scheduleFile.sheetName]) { // not last term's workbook
     const changes = diffTimetables(parseTimetable(previousWorkbook, config.scheduleFile.sheetName, config.scheduleFile.legendMarker), timetableRows);
     console.log(`  changed since the last run (${changes.length} cell(s)):`);
     for (const c of changes) console.log(`    ${c.date} ${c.header || `column ${c.column}`}: "${c.before}" -> "${c.after}"`);
@@ -365,19 +365,26 @@ async function main() {
   // date-time ("2026-10-31T13:00") pauses only until that moment, for
   // skipping some of a day's classes. No email (the whole point is a quiet
   // inbox); the skip is still logged.
-  if (UNATTENDED && config.pauseUntil) {
-    const d = new Date();
-    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    const paused = config.pauseUntil.includes("T") ? d < new Date(config.pauseUntil) : today <= config.pauseUntil;
-    if (paused) {
-      console.log(`Paused until ${config.pauseUntil} -- skipping (unattended).`);
+  // config.pauseRanges: [{ from, to, reason }], local dates, both inclusive --
+  // a pause that starts and ends by itself (e.g. the campus immersion).
+  if (UNATTENDED) {
+    const now = new Date();
+    const today = toIsoDate(now);
+    let pauseReason = null;
+    if (config.pauseUntil && (config.pauseUntil.includes("T") ? now < new Date(config.pauseUntil) : today <= config.pauseUntil)) {
+      pauseReason = `Paused until ${config.pauseUntil}.`;
+    }
+    const range = (config.pauseRanges ?? []).find((r) => today >= r.from && today <= r.to);
+    if (range) pauseReason = `Paused ${range.from} to ${range.to}${range.reason ? ` (${range.reason})` : ""}.`;
+    if (pauseReason) {
+      console.log(`${pauseReason} Skipping (unattended).`);
       logRun(config.logging.runsLogFile, {
         runId: makeRunId(),
         term: config.term,
         apply: APPLY,
         subjectCode: null,
         subjectDetection: "skipped-paused",
-        skipInfo: { reason: `Paused until ${config.pauseUntil}.` },
+        skipInfo: { reason: pauseReason },
         durationMs: 0,
       });
       return;
@@ -544,7 +551,7 @@ async function main() {
     if (!PARTICIPANTS_FILE) {
       assertScreenUnlocked();
       if (!isInMeeting()) {
-        console.log(`Not currently in a meeting -- joining ${config.zoom.meetingLink} ...`);
+        console.log(`Not currently in a meeting -- joining...`);
         joinAttempted = true;
         await joinMeeting(config.zoom.meetingLink, { timeoutSeconds: config.zoom.joinTimeoutSeconds });
         joinedByUs = true;
@@ -591,7 +598,7 @@ async function main() {
     }
 
     console.log(`\nLoading roster tab(s) for ${subjectCode}...`);
-    const tabsBySubject = await listSubjectTabs(sheets, config.attendanceSheet.id, Object.values(config.subjectCodeMap));
+    const tabsBySubject = await listSubjectTabs(sheets, config.attendanceSheet.id, [...new Set(Object.values(config.subjectCodeMap))]);
     const tabTitles = tabsBySubject[subjectCode] ?? [];
     if (tabTitles.length === 0) {
       throw new Error(`No attendance-sheet tab found starting with "${subjectCode}". Tabs found: ${JSON.stringify(tabsBySubject)}`);
