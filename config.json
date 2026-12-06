@@ -53,11 +53,8 @@
     "evidenceMinutes": [15, 45],
     "toleranceMinutes": 5,
     "preClassMinutes": 10,
-    "note": "Minutes into each class slot. markMinute: the run that writes attendance. evidenceMinutes: --capture-only runs that just save who was in the room, for checking a student's 'I dropped out at minute 30' claim (who-was-there.mjs). toleranceMinutes: how late a capture firing may land and still count. preClassMinutes: how long before each slot the --pre-class run keeps the Mac awake (and warns by email if the screen is locked). After changing these, run: node install-schedule.mjs"
+    "note": "Minutes into each class slot. markMinute: the run that writes attendance. evidenceMinutes: --capture-only runs that just save who was in the room, for checking a student's 'I dropped out at minute 30' claim (who-was-there.mjs). toleranceMinutes: how late a capture firing may land and still count. preClassMinutes: how long before each slot the --pre-class run keeps the Mac awake (and warns by email if the screen is locked). The automation hub derives its run times from timeSlots + these minutes; edit them from the hub page."
   },
-  "pauseRanges": [
-    { "from": "2026-12-12", "to": "2026-12-27", "reason": "campus immersion" }
-  ],
   "liveBufferMinutes": 15,
   "slotGraceMinutes": 180,
 
@@ -80,10 +77,10 @@
   },
 
   "notifications": {
-    "toEmail": "<YOUR_INSTITUTE_EMAIL>",
-    "additionalToEmails": [],
+    "enabled": true,
+    "to": ["<YOUR_INSTITUTE_EMAIL>"],
     "tokenFile": "~/.attendance-sync/gmail-token.json",
-    "note": "Separate Gmail-send-only OAuth token from googleOAuth above -- see lib/gmailAuth.mjs for why. Only used by --unattended runs (scheduled launchd job); manual runs never email. from is always toEmail (own account) -- additionalToEmails are extra To: recipients only, never used as From."
+    "note": "Separate Gmail-send-only OAuth token from googleOAuth above -- see lib/gmailAuth.mjs for why. Only used by --unattended runs (scheduled launchd job); manual runs never email. from is always the first address in `to` (the signed-in account) -- the rest are extra To: recipients only."
   },
 
   "matching": {
