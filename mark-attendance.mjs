@@ -128,7 +128,6 @@ function writeHubResult(fallback) {
     console.error(`WARN: couldn't write HUB_RESULT_FILE: ${err.message}`);
   }
 }
-const firstLine = (text) => String(text ?? "").split("\n")[0].slice(0, 200);
 
 function expandHome(p) {
   return p.startsWith("~") ? path.join(os.homedir(), p.slice(1)) : p;
@@ -841,7 +840,9 @@ async function main() {
 
 main().then(() => writeHubResult({ result: "ok", summary: "" }), async (err) => {
   console.error("\nFAILED:", err.message);
-  setResult("failed", firstLine(err.message));
+  // Error text can quote a classmate's name (e.g. a matching problem), and
+  // the hub shows summaries on the page -- so only a generic line goes there.
+  setResult("failed", "run failed (details in the hub's log on the Mac)");
   writeHubResult(); // before onFailure: it ends in process.exit(1)
   await onFailure(err);
 });
