@@ -266,11 +266,13 @@ integrity question, not something a log can resolve on its own.
 
 ## Scheduled (unattended) runs
 
-Unlike the original design (see the section above and the top of this file
--- "no launchd job... deliberately"), this is now automated: a LaunchAgent
-(`com.n0tv1cky.attendance-sync`) fires `node mark-attendance.mjs --apply
---unattended` roughly 30 minutes after each class-slot start time from
-`config.json`'s `timeSlots`, every day of the week.
+This is automated by the automation hub (`projects/automation-hub`, manifest
+`attendance.json`). The hub owns the schedule, pause (including the campus
+immersion dates), lock and keep-awake (`caffeinate -dimsu` around each run),
+and runs `node mark-attendance.mjs --apply --unattended` roughly 30 minutes
+after each class-slot start time. It derives its run times from
+`config.json`'s `timeSlots` plus the `scheduledRuns` minutes; edit those
+from the hub page. This repo has no plists, installer or wrapper scripts.
 
 **Why a LaunchAgent, not a LaunchDaemon**: this task has to run in your
 logged-in GUI session -- `ensureParticipantsPanelOpen()`/`joinMeeting()`/
@@ -352,31 +354,20 @@ import("./lib/gmailAuth.mjs").then(({ getGmailAuthClient }) =>
   getGmailAuthClient("./oauth-client.json", process.env.HOME + "/.attendance-sync/gmail-token.json"))'
 ```
 
-`config.json`'s `notifications.toEmail` controls where reports go (defaults
-to your own institute email, from == to).
-
-### Redeploying after editing `run-scheduled.sh`
-
-Same TCC constraint as `zoom-recordings` (see
-docs/background-automation.md, gotcha #1): launchd executes the deployed
-copy outside `~/Documents`, not the repo file directly.
-
-```bash
-cp scripts/attendance/run-scheduled.sh ~/.attendance-sync/run-scheduled.sh
-```
-
-Editing the repo copy alone has no effect on the live job until this is done.
+`config.json`'s `notifications.to` (a list) controls where reports go. The
+first address is the signed-in Gmail account and the From; any others are
+extra recipients. `notifications.enabled: false` turns reports off.
 
 ### Evidence captures (15th / 45th minute)
 
-A second LaunchAgent, `com.n0tv1cky.attendance-capture`, runs
+A second hub job (`attendance-capture`) runs
 `mark-attendance.mjs --capture-only` at each of
 `config.json`'s `scheduledRuns.evidenceMinutes` into every class slot
 (15 and 45 by default, either side of the marking run at 30). A capture
 only saves who is in the room, to `~/.attendance-sync/snapshots/` (tagged
 `purpose: "evidence"` and the minute). It never writes to the sheet and
 never emails; a failed capture is only logged, in
-`~/.attendance-sync/last-capture-run.log` and `runs.jsonl`
+`the hub log and `runs.jsonl`
 (`mode: "evidence-capture"`). Like a marking run, it skips cancelled
 classes, and it only joins Zoom if you aren't in the meeting already.
 
@@ -399,13 +390,12 @@ Nothing can drive Zoom while the screen is locked. Most failed runs from
 late October on were this: an idle Mac slept its display and locked before
 the run. Three things deal with it:
 
-- A third LaunchAgent, `com.n0tv1cky.attendance-preclass`
-  (`run-preclass.sh`), runs `mark-attendance.mjs --pre-class`
+- A third hub job (`attendance-preclass`) runs `mark-attendance.mjs --pre-class`
   `scheduledRuns.preClassMinutes` (10) before each slot. If a class (not
-  cancelled) is about to start, it holds a `caffeinate` assertion until
+  cancelled) is about to start, the script itself blocks in `caffeinate` until
   the slot ends, so the display doesn't sleep and lock. If the screen is
   already locked, it emails you to unlock it. It can't help with a manual
-  lock or a closed lid. Log: `~/.attendance-sync/last-preclass-run.log`.
+  lock or a closed lid. Log: the hub's.
 - Marking runs and captures check for a locked screen before touching
   Zoom, and fail with a clear message instead of a join timeout. A
   timed-out join has finished later and left the Mac in the meeting.
@@ -432,34 +422,23 @@ they were for.
 
 ### Changing the schedule
 
-Firing times are generated from `config.json`: `timeSlots` (slot start
-times) and `scheduledRuns` (`markMinute` for marking, `evidenceMinutes` for
-captures, `preClassMinutes` for the keep-awake run). After changing either,
-regenerate the plists, redeploy the run scripts and reload the agents:
+Run times come from `config.json`: `timeSlots` (slot start times) and
+`scheduledRuns` (`markMinute` for marking, `evidenceMinutes` for captures,
+`preClassMinutes` for the keep-awake run). Edit them from the hub page; the
+hub re-derives the schedule. Dated pauses (such as the immersion, 12-27 Dec)
+are set on the hub too, not in this repo.
 
-```bash
-node install-schedule.mjs --dry-run
-```
-
-```bash
-node install-schedule.mjs
-```
-
-The first just prints the firing times. Don't edit the plists by hand;
-the next install overwrites them.
+Each mode also writes `{"result","summary"}` to `$HUB_RESULT_FILE` when the
+hub sets it (counts and course codes only, never names).
 
 ### Useful commands
 
 ```bash
-launchctl print gui/$(id -u)/com.n0tv1cky.attendance-sync   # status
-launchctl kickstart gui/$(id -u)/com.n0tv1cky.attendance-sync   # trigger a run right now (for testing)
-tail -f ~/.attendance-sync/last-scheduled-run.log   # what a scheduled run actually did
-tail -f ~/.attendance-sync/launchd.log   # launchd's own stdout/stderr wrapper
-
-# Fully disable (e.g. term ended, or reverting to fully manual)
-launchctl bootout gui/$(id -u)/com.n0tv1cky.attendance-sync
-rm ~/Library/LaunchAgents/com.n0tv1cky.attendance-sync.plist
+node bin/hub.mjs status   # from projects/automation-hub: job state
+node bin/hub.mjs run attendance-sync   # trigger a run right now (it marks for real)
 ```
+
+Logs are in the hub's log folder; the run record is `~/.attendance-sync/runs.jsonl`.
 
 ## Using it next term
 
