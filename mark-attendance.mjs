@@ -594,6 +594,13 @@ async function main() {
       heldEvidence = (n) => findHeldEvidence(config, subjectCode, occurrences[n - 1]);
       const dayBefore = new Date(CLASS_DATE.getFullYear(), CLASS_DATE.getMonth(), CLASS_DATE.getDate() - 1, 23, 59);
       sameDayIndex = Math.max(1, counted - countSessionOccurrences(timetableRows, subjectCode, config, dayBefore, null, cancelledKeys));
+      // --date with no slot counts through the END of that day, so on a day
+      // with two classes of this subject it silently picks the last one
+      // (8 Dec 2026: a replay of the 19:00 class went into the 20:15 one's
+      // column). Make the caller say which class.
+      if (DATE_ARG && !scheduleSlot && SESSION_OVERRIDE == null && sameDayIndex > 1) {
+        throw new Error(`${subjectCode} has ${sameDayIndex} classes on ${classDate} -- add --time-slot <column> (or --session N) to say which one.`);
+      }
       console.log(`Class date: ${classDate}${sameDayIndex > 1 ? ` (class #${sameDayIndex} of ${subjectCode} that day)` : ""}; the schedule counts it as Session ${counted}.`);
     }
 
