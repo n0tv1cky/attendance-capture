@@ -45,7 +45,8 @@
       { "column": 4, "label": "Daytime-I", "start": "10:45", "end": "11:45" },
       { "column": 5, "label": "Daytime-II", "start": "12:00", "end": "13:00" },
       { "column": 6, "label": "Daytime-III", "start": "14:45", "end": "15:45" },
-      { "column": 7, "label": "Daytime-IV", "start": "16:00", "end": "17:00" }
+      { "column": 7, "label": "Daytime-IV", "start": "16:00", "end": "17:00" },
+      { "column": 8, "label": "Daytime-V", "start": "17:15", "end": "18:15" }
     ]
   },
   "scheduledRuns": {

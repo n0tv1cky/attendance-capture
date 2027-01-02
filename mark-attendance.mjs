@@ -153,6 +153,11 @@ const MIN_EVIDENCE_PARTICIPANTS = 5;
 function findHeldEvidence(config, subjectCode, occurrence) {
   if (!occurrence) return null;
   const classDate = toIsoDate(occurrence.date);
+  // Attendance was deliberately off (config.pauseRanges, e.g. the December 2026
+  // campus weeks): those columns stay blank for good and must not block later
+  // classes. On 2 Jan 2027 they stopped DSM 204 from being marked.
+  const pause = (config.pauseRanges ?? []).find((r) => classDate >= r.from && classDate <= r.to);
+  if (pause) return { date: classDate, paused: true, evidence: `attendance was off${pause.reason ? `: ${pause.reason}` : ""}` };
   const dir = path.join(path.dirname(config.logging.runsLogFile), "snapshots");
   let files = [];
   try {
